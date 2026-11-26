@@ -53,6 +53,9 @@ pub(super) struct Launcher {
     catalog: Catalog,
     targets: Vec<([f32; 4], pages::Action)>,
     list_targets: Vec<([f32; 4], pages::Action)>,
+    /// The launcher's own control socket: an agent lists the frame's targets and presses them by
+    /// index, exactly as a finger would (`crate::ha_launcher::agent_socket_path`).
+    agent: Option<crate::control::Server>,
     list_view: Option<[f32; 3]>,
     pending_focus: Option<pages::Action>,
     drag: Option<gesture::Drag>,
@@ -203,6 +206,7 @@ impl Launcher {
             catalog,
             targets: vec![],
             list_targets: vec![],
+            agent: crate::control::Server::start(&crate::ha_launcher::agent_socket_path()).ok(),
             list_view: None,
             pending_focus: None,
             drag: None,
@@ -602,7 +606,9 @@ impl ApplicationHandler for Launcher {
         }
         let _ = (events, id);
     }
-    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        // An agent on the launcher's socket: its commands run before the frame's own work.
+        let _ = self.agent_poll(events);
         crate::ha_launcher::diagnostics::heartbeat("launcher", || serde_json::json!({}));
         self.poll_gui_assets();
         if let Some(result) = self
@@ -779,4 +785,193 @@ impl Launcher {
         }
         Ok(())
     }
+}
+impl Launcher {
+    /// An agent on the launcher's socket: the commands it sent since the last frame.
+    fn agent_poll(&mut self, events: &ActiveEventLoop) -> Result<()> {
+        let Some(server) = &self.agent else {
+            return Ok(());
+        };
+        let mut requests = Vec::new();
+        while let Some(request) = server.try_recv() {
+            requests.push(request);
+        }
+        for request in requests {
+            let reply = self.agent_answer(&request.line, events);
+            let _ = request.reply.send(reply);
+        }
+        Ok(())
+    }
+
+    /// One command, one JSON line: the launcher's own UI, as an agent drives it.
+    fn agent_answer(&mut self, line: &str, events: &ActiveEventLoop) -> String {
+        let mut words = line.split_whitespace();
+        let command = words.next().unwrap_or_default().to_ascii_lowercase();
+        match command.as_str() {
+            "ui" | "status" => self.agent_ui(),
+            "tap" => match words.next().and_then(|index| index.parse::<usize>().ok()) {
+                Some(index) => self.agent_tap(index, events),
+                None => "{\"error\":\"tap <index>\"}".to_owned(),
+            },
+            "act" => {
+                let wanted = words.collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+                if wanted.is_empty() {
+                    return "{\"error\":\"act <name>\"}".to_owned();
+                }
+                let found = self.targets.iter().position(|(_, action)| {
+                    pages::action_name(*action)
+                        .to_ascii_lowercase()
+                        .contains(&wanted)
+                });
+                match found {
+                    Some(index) => self.agent_tap(index, events),
+                    None => "{\"error\":\"no target by that name on this page\"}".to_owned(),
+                }
+            }
+            "scroll" => {
+                let delta = words
+                    .next()
+                    .and_then(|value| value.parse::<f32>().ok())
+                    .unwrap_or(0.0);
+                self.catalog.scroll = (self.catalog.scroll + delta).max(0.0);
+                format!("{{\"ok\":true,\"scroll\":{}}}", self.catalog.scroll)
+            }
+            "type" => {
+                let text = line
+                    .trim_start()
+                    .strip_prefix("type")
+                    .unwrap_or_default()
+                    .trim_start()
+                    .to_owned();
+                self.edit_text(crate::ha_launcher::client::osk::Output::Text(text));
+                "{\"ok\":true}".to_owned()
+            }
+            "enter" => {
+                self.edit_text(crate::ha_launcher::client::osk::Output::Enter);
+                "{\"ok\":true}".to_owned()
+            }
+            "back" => {
+                self.request_back();
+                "{\"ok\":true}".to_owned()
+            }
+            _ => "{\"error\":\"commands: ui, status, tap <i>, act <name>, scroll <px>, type <text>, enter, back\"}"
+                .to_owned(),
+        }
+    }
+
+    /// The target at `index` pressed as a finger presses it: the same path the touch's end takes.
+    fn agent_tap(&mut self, index: usize, events: &ActiveEventLoop) -> String {
+        let Some((rect, action)) = self.targets.get(index).copied() else {
+            return "{\"error\":\"no such target on this frame\"}".to_owned();
+        };
+        let name = pages::action_name(action);
+        if self.renderer.is_none() || self.gui.is_none() {
+            return format!(
+                "{{\"ok\":false,\"action\":\"{}\",\"why\":\"the launcher is not drawing yet\"}}",
+                agent_escape(&name)
+            );
+        }
+        self.focus = Some(index);
+        let _ = self.activate(events);
+        format!(
+            "{{\"ok\":true,\"action\":\"{}\",\"rect\":[{},{},{},{}]}}",
+            agent_escape(&name),
+            rect[0],
+            rect[1],
+            rect[2],
+            rect[3]
+        )
+    }
+
+    /// What the launcher shows and what can be pressed on it.
+    fn agent_ui(&self) -> String {
+        let mut out = String::from("{\"page\":\"");
+        out.push_str(self.catalog.page.name());
+        out.push_str("\",\"installed\":");
+        out.push_str(if crate::ha_launcher::client::official_install::ready(&self.home) {
+            "true"
+        } else {
+            "false"
+        });
+        out.push_str(",\"launching\":");
+        out.push_str(if self.launching { "true" } else { "false" });
+        out.push_str(",\"busy\":");
+        out.push_str(if self.worker.is_some() || self.launching {
+            "true"
+        } else {
+            "false"
+        });
+        out.push_str(",\"error\":");
+        match &self.error {
+            Some(error) => {
+                out.push('"');
+                out.push_str(&agent_escape(error));
+                out.push('"');
+            }
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"status\":\"");
+        out.push_str(&agent_escape(&self.catalog.status));
+        out.push_str("\",\"editing\":");
+        match self.catalog.editing {
+            Some(field) => {
+                out.push('"');
+                out.push_str(&agent_escape(field));
+                out.push('"');
+            }
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"entry_count\":");
+        out.push_str(&self.catalog.local.len().to_string());
+        out.push_str(",\"setup_destination\":");
+        out.push_str(if self.setup_destination_open { "true" } else { "false" });
+        out.push_str(",\"diagnostics\":");
+        out.push_str(if self.diagnostics_modal_open { "true" } else { "false" });
+        out.push_str(",\"exit_confirm\":");
+        out.push_str(if self.exit_confirmation { "true" } else { "false" });
+        out.push_str(",\"install\":");
+        match self.install.lock().ok().map(|p| (format!("{:?}", p.stage), p.done, p.total)) {
+            Some((stage, done, total)) => {
+                out.push_str(&format!(
+                    "{{\"stage\":\"{}\",\"done_mib\":{},\"total_mib\":{}}}",
+                    agent_escape(&stage),
+                    done / (1024 * 1024),
+                    total / (1024 * 1024)
+                ));
+            }
+            None => out.push_str("null"),
+        }
+        out.push_str(",\"targets\":[");
+        for (index, (rect, action)) in self.targets.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!(
+                "{{\"i\":{},\"action\":\"{}\",\"rect\":[{},{},{},{}]}}",
+                index,
+                agent_escape(&pages::action_name(*action)),
+                rect[0],
+                rect[1],
+                rect[2],
+                rect[3]
+            ));
+        }
+        out.push_str("]}");
+        out
+    }
+}
+
+/// A string as JSON carries it.
+fn agent_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            c if (c as u32) < 0x20 => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
 }
