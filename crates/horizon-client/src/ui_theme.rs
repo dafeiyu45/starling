@@ -392,6 +392,34 @@ impl Cache {
 /// One frame of design-system drawing, in dp: the
 /// launcher's logical pixels, scaled so the screen reads like the launcher's
 /// 1040x700 window at any size.
+thread_local! {
+    /// Every string drawn this frame: the launcher shows what it means only by drawing it, so its
+    /// control socket hands a reader the words instead of the pixels.
+    static FRAME_TEXTS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The strings drawn since the last [`clear_frame_texts`], oldest first.
+pub fn frame_texts() -> Vec<String> {
+    FRAME_TEXTS.with(|texts| texts.borrow().clone())
+}
+
+/// Starts a frame's record.
+pub fn clear_frame_texts() {
+    FRAME_TEXTS.with(|texts| texts.borrow_mut().clear());
+}
+
+fn record_text(text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    FRAME_TEXTS.with(|texts| {
+        let mut texts = texts.borrow_mut();
+        if texts.len() < 512 {
+            texts.push(text.to_owned());
+        }
+    });
+}
+
 pub struct Ui<'a> {
     pub atlas: &'a HudAtlas,
     pub batch: &'a mut HudBatch,
@@ -667,6 +695,7 @@ impl<'a> Ui<'a> {
         color: u32,
         text: &str,
     ) -> f32 {
+        record_text(text);
         let px = (size * self.density * 4.0).round() / 4.0;
         let (x0, y0) = (self.px_x(x), self.px_y(y));
         let draw_line = if color >> 24 != 0 { Some(line) } else { None };
