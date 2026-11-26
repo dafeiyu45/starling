@@ -301,6 +301,13 @@ pub fn start(private: &Path, home: &Path) -> Start {
     Start::Launcher
 }
 
+/// Where an agent drives the launcher itself: the launcher's own socket, beside the game's.
+/// The game's control socket (`HORIZON_CONTROL`) opens only after Play; this one exists while the
+/// launcher draws, so every page before a world is reachable.
+pub fn agent_socket_path() -> std::path::PathBuf {
+    crate::logging::private_home().join("launcher-control.sock")
+}
+
 /// Keep the Play request until the game draws, so Android recovery retries the same startup.
 pub fn acknowledge_play(private: &Path) {
     if let Err(error) = std::fs::remove_file(private.join(PLAY))
