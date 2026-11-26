@@ -423,12 +423,35 @@ pub(super) enum Action {
     FmCloseModal,
 }
 
+/// The settings category in words. Written out here instead of taken from `Debug`, because the
+/// launcher's own types do not carry it on every branch this has to build against.
+fn settings_cat_name(category: SettingsCategory) -> &'static str {
+    match category {
+        SettingsCategory::Overview => "Overview",
+        SettingsCategory::Video => "Video",
+        SettingsCategory::Launcher => "Launcher",
+        SettingsCategory::Theme => "Theme",
+        SettingsCategory::Controls => "Controls",
+        SettingsCategory::Experimental => "Experimental",
+        SettingsCategory::Diagnostics => "Diagnostics",
+        SettingsCategory::Account => "Account",
+    }
+}
+
+/// Where a catalog item comes from, in words.
+fn origin_name(origin: crate::ha_launcher::shader_catalog::Origin) -> &'static str {
+    match origin {
+        crate::ha_launcher::shader_catalog::Origin::Horizon => "Horizon",
+        crate::ha_launcher::shader_catalog::Origin::Modrinth => "Modrinth",
+    }
+}
+
 /// The name an agent calls this target by: its action in words (`Play`, `Page(Settings)`,
 /// `Install(0)`), so a caller can find it without knowing where it was drawn.
 pub(super) fn action_name(action: Action) -> String {
     match action {
         Action::Page(page) => format!("Page({})", page.name()),
-        Action::SettingsCat(category) => format!("SettingsCat({category:?})"),
+        Action::SettingsCat(category) => format!("SettingsCat({})", settings_cat_name(category)),
         Action::Play => "Play".to_owned(),
         Action::ChooseSetupDestination(directly) => format!("SetupDestination({directly})"),
         Action::PauseInstall => "PauseInstall".to_owned(),
@@ -436,8 +459,8 @@ pub(super) fn action_name(action: Action) -> String {
         Action::PauseCatalogDownload => "PauseCatalogDownload".to_owned(),
         Action::CancelCatalogDownload => "CancelCatalogDownload".to_owned(),
         Action::Search => "Search".to_owned(),
-        Action::ModSource(origin) => format!("ModSource({origin:?})"),
-        Action::ShaderSource(origin) => format!("ShaderSource({origin:?})"),
+        Action::ModSource(origin) => format!("ModSource({})", origin_name(origin)),
+        Action::ShaderSource(origin) => format!("ShaderSource({})", origin_name(origin)),
         Action::Field(name) => format!("Field({name})"),
         Action::FinishNameEdit => "FinishNameEdit".to_owned(),
         Action::Install(index) => format!("Install({index})"),
