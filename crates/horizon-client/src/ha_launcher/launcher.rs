@@ -930,7 +930,7 @@ impl Launcher {
         out.push_str(",\"exit_confirm\":");
         out.push_str(if self.exit_confirmation { "true" } else { "false" });
         out.push_str(",\"install\":");
-        match self.install.lock().ok().map(|p| (format!("{:?}", p.stage), p.done, p.total)) {
+        match self.install.lock().ok().map(|p| (p.stage.label().to_owned(), p.done, p.total)) {
             Some((stage, done, total)) => {
                 out.push_str(&format!(
                     "{{\"stage\":\"{}\",\"done_mib\":{},\"total_mib\":{}}}",
