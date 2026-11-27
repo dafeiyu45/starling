@@ -200,6 +200,7 @@ pub mod studio;
 pub mod telemetry;
 #[cfg(test)]
 pub(crate) mod test_fixtures;
+pub mod launcher_i18n;
 pub mod text_display;
 pub mod tick_chunk_membership;
 pub mod ticket_levels;
