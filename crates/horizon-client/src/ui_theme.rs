@@ -589,6 +589,9 @@ impl<'a> Ui<'a> {
         text: &str,
         mut emit: impl FnMut(f32, f32, f32, f32, Rect),
     ) -> f32 {
+        // The launcher's pages draw their English strings; the desktop launcher's own table
+        // (launcher/lang/zh.json) has them in Chinese.
+        let text = super::launcher_i18n::tr(text);
         with_cache(atlas, |c| {
             let (ascent, descent, scale, all_pack) = {
                 let Some(fonts) = &c.fonts else {
