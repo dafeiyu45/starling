@@ -399,6 +399,11 @@ pub fn run(app: AndroidApp, home: PathBuf) {
     use winit::platform::android::EventLoopBuilderExtAndroid;
     backend::initialize(home.clone());
     APP.with(|slot| *slot.borrow_mut() = Some(app.clone()));
+    // An agent drives the launcher itself: the socket opens before the window does, so a window
+    // that never comes up still leaves the launcher readable and pressable.
+    let agent_path = agent_socket_path();
+    let _ = std::fs::remove_file(&agent_path);
+    let _agent = crate::control::Server::start(&agent_path).ok();
     let mut launcher = launcher::Launcher::new(home);
     let result = EventLoop::builder()
         .with_android_app(app)
