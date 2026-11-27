@@ -365,6 +365,133 @@ fn transfer_details(
 }
 
 /// What the step says: title, body, and the line under it.
+/// The name of the step on screen, for an agent reading the state file.
+fn step_name(step: &Step) -> &'static str {
+    match step {
+        #[cfg(target_os = "android")]
+        Step::Folder(_) => "Folder",
+        #[cfg(target_os = "android")]
+        Step::Horizon(_) => "Horizon",
+        Step::Start => "Start",
+        Step::Offline => "Offline",
+        Step::Talking(_) => "Talking",
+        Step::AccountForm => "AccountForm",
+        Step::Code { .. } => "Code",
+        Step::CheckingFiles => "CheckingFiles",
+        Step::Download(_) => "Download",
+        Step::Java(..) => "Java",
+        Step::Unpacking => "Unpacking",
+        Step::Preparing(_) => "Preparing",
+        #[cfg(target_os = "android")]
+        Step::StartupScreen { .. } => "StartupScreen",
+        Step::Done => "Done",
+        Step::Failed(_) => "Failed",
+        Step::SignInFailed(_) => "SignInFailed",
+    }
+}
+
+/// Which branch a button runs, as its name.
+fn action_name(action: Action) -> &'static str {
+    match action {
+        #[cfg(target_os = "android")]
+        Action::Folder => "Folder",
+        #[cfg(target_os = "android")]
+        Action::FolderLater => "FolderLater",
+        #[cfg(target_os = "android")]
+        Action::Horizon => "Horizon",
+        #[cfg(target_os = "android")]
+        Action::HorizonDone => "HorizonDone",
+        Action::SignIn => "SignIn",
+        Action::Ely => "Ely",
+        Action::AccountBack => "AccountBack",
+        Action::SubmitForm => "SubmitForm",
+        Action::Register => "Register",
+        Action::Reveal => "Reveal",
+        Action::CancelSignIn => "CancelSignIn",
+        Action::Offline => "Offline",
+        Action::PlayOffline => "PlayOffline",
+        Action::NotOffline => "NotOffline",
+        Action::OpenLink => "OpenLink",
+        Action::CopyCode => "CopyCode",
+        Action::Pick => "Pick",
+        Action::Retry => "Retry",
+        Action::Fish => "Fish",
+        Action::Back => "Back",
+        Action::Settings => "Settings",
+        Action::Diagnostics => "Diagnostics",
+        #[cfg(target_os = "android")]
+        Action::FinishOnboarding(_) => "FinishOnboarding",
+    }
+}
+
+fn push_escaped(out: &mut String, text: &str) {
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            '\t' => out.push(' '),
+            c if (c as u32) < 0x20 => out.push(' '),
+            c => out.push(c),
+        }
+    }
+}
+
+/// What this screen shows and offers, written where an agent outside can read it: the step, the
+/// title, the body, the note, the progress in whole percent, and every button with its branch.
+/// Written only when it changes.
+fn note_screen(step: &Step, title: &str, body: &str, note: Option<&str>) {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(600);
+    out.push_str("{\"step\":\"");
+    out.push_str(step_name(step));
+    out.push_str("\",\"title\":\"");
+    push_escaped(&mut out, title);
+    out.push_str("\",\"body\":\"");
+    push_escaped(&mut out, body);
+    out.push_str("\",\"note\":\"");
+    push_escaped(&mut out, note.unwrap_or(""));
+    out.push_str("\",\"percent\":");
+    match fraction(step) {
+        Some(value) => {
+            let _ = write!(out, "{}", (value * 100.0).round() as i32);
+        }
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"buttons\":[");
+    for (index, (text, action)) in buttons(step).into_iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"text\":\"");
+        push_escaped(&mut out, &text);
+        out.push_str("\",\"action\":\"");
+        out.push_str(action_name(action));
+        out.push_str("\"}");
+    }
+    out.push_str("]}");
+    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    {
+        let mut last = match LAST.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if *last == out {
+            return;
+        }
+        last.clear();
+        last.push_str(&out);
+    }
+    let path = horizon_client::logging::private_home()
+        .join("launcher")
+        .join("setup-state.json");
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, out);
+}
+
 fn texts(step: &Step) -> (&'static str, String, Option<String>) {
     match step {
         #[cfg(target_os = "android")]
@@ -678,6 +805,7 @@ impl Loading {
         };
         let step = step(&self.setup, failure);
         let (title, body, note) = texts(&step);
+        note_screen(&step, title, &body, note.as_deref());
         let mut ui = Ui::new(atlas, batch, (-1.0, -1.0));
         let (w, h) = (ui.w, ui.h);
         if let Some(form) = &self.setup.form {
