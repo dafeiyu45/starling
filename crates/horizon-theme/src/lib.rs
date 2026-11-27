@@ -25,6 +25,10 @@ pub mod fonts {
     pub const GEIST_MEDIUM: &[u8] = include_bytes!("../fonts/Geist-Medium.ttf");
     pub const GEIST_SEMIBOLD: &[u8] = include_bytes!("../fonts/Geist-SemiBold.ttf");
     pub const GEIST_MONO: &[u8] = include_bytes!("../fonts/GeistMono-Regular.ttf");
+    /// The Android launcher's Chinese: Geist has no CJK glyphs, so its text is drawn with a subset
+    /// of Noto Sans CJK SC (GB2312 + the strings the launcher shows), its metrics scaled to Geist's
+    /// so line heights and baselines stay as the pages already lay them out.
+    pub const LAUNCHER_CJK: &[u8] = include_bytes!("../fonts/NotoSansSC-Subset.ttf");
     pub const PIXEL_MEDIUM: &[u8] = include_bytes!("../fonts/PixelifySans-Medium.ttf");
     pub const PIXEL_SEMIBOLD: &[u8] = include_bytes!("../fonts/PixelifySans-SemiBold.ttf");
     pub const PIXEL_BOLD: &[u8] = include_bytes!("../fonts/PixelifySans-Bold.ttf");
